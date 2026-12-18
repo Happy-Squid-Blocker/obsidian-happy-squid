@@ -42,21 +42,9 @@ export const LABEL_REFUSED = "task deemed unproductive";
  */
 export const LABEL_BLOCKED = "current task locked";
 
-/**
- * Drawn when the free tier's weekly allowance is spent.
- *
- * The THIRD answer to a start, and it wore the first one's words until
- * 2026-08-29: a user who had used their task for the week was told the squid had
- * judged it unproductive, which nothing had. Rewriting the line fixes neither
- * face, but only one of them is about the line at all — which is the same reason
- * the one above is not this one either.
- *
- * A Todoist user meets this refusal as a comment on the item ("You are out of
- * tasks. Upgrade to Pro for unlimited access to Happy Squid.") and never through
- * `result` at all; these are that sentence's first half in the register the two
- * faces above settled into. The reducer's own "The free version allows 1 task a
- * week." is the tooltip, as every other face's reason is.
- */
+export const LABEL_PRO_REQUIRED = "Happy Squid Pro required";
+
+/** Old intent rows still carry weekly refusals. */
 export const LABEL_SPENT = "out of tasks this week";
 
 /**

@@ -1,6 +1,6 @@
 import { MarkdownView, Notice, Plugin, requestUrl, TFile, type EditorPosition, type TAbstractFile } from "obsidian";
 import { Auth } from "./auth";
-import { completeTask, latestStartIntentId, startTask } from "./intent";
+import { TaskIntents } from "./intent";
 import { decorateReadingView, markerExtension } from "./marker";
 import { redrawOnChange } from "./redraw";
 import { enterPropagation } from "./enter";
@@ -31,7 +31,7 @@ import {
 } from "./goal";
 import { decorateGoalCards, goalCardExtension, type Rendered } from "./goal-card";
 import { findGoalMarkers, markerDate, markerFor, unwrapTemplateMarkers, type FoundMarker } from "./goal-marker";
-import { dayKey } from "./vendor/day-key";
+import { logicalDayKey } from "./vendor/logical-day";
 
 /**
  * Happy Squid for Obsidian.
@@ -52,6 +52,7 @@ import { dayKey } from "./vendor/day-key";
  */
 const SENT = "Task sent to Happy Squid.";
 const COULD_NOT_START = "Happy Squid could not start this task.";
+const PRO_REQUIRED = "You need Happy Squid Pro to start tasks from Obsidian.";
 const SIGNED_OUT = "Sign in to use Happy Squid.";
 
 /**
@@ -88,6 +89,7 @@ const STAMP_IDLE_MS = 1200;
 export default class HappySquidPlugin extends Plugin {
   private auth!: Auth;
   private states!: TaskStates;
+  private intents!: TaskIntents;
   private live!: Live;
   private data: PluginData = readData(null);
   private stampTimer = 0;
@@ -110,6 +112,7 @@ export default class HappySquidPlugin extends Plugin {
         await this.saveData(this.data);
       },
     });
+    this.intents = new TaskIntents(this.auth, requestUrl);
     this.states = new TaskStates(this.auth, requestUrl);
     // Told rather than asked: without this the marker cannot move until the next
     // poll, which is up to thirty seconds of a control that looks unpressed.
@@ -343,11 +346,12 @@ export default class HappySquidPlugin extends Plugin {
   private render(found: FoundMarker): Rendered | null {
     if (found.marker === null) return null;
     const now = Date.now();
-    const date = markerDate(found.marker, now);
+    const { resetTime } = this.states;
+    const date = markerDate(found.marker, now, resetTime);
     // The running task's work so far, by day: the account credits it only when
     // the task ends, so the cards add it on top until then (task-work.ts).
-    const running = runningWork(this.states.work, now);
-    const day = { snapshots: this.data.goals, date, now, signedIn: this.states.signedIn, running };
+    const running = runningWork(this.states.work, now, resetTime);
+    const day = { snapshots: this.data.goals, date, now, resetTime, signedIn: this.states.signedIn, running };
     switch (found.name) {
       case "tasktime": {
         const loggedMs = taskTimeForDay(day);
@@ -374,7 +378,7 @@ export default class HappySquidPlugin extends Plugin {
         return summary === null ? null : { kind: "daysummary", day: summary, date };
       }
       case "taskgoal": {
-        const goal = goalForDay({ live: this.states.goal, snapshots: this.data.goals, date, now, running });
+        const goal = goalForDay({ live: this.states.goal, ...day });
         // A day this vault can answer for ALWAYS draws its card, and one whose
         // goal was off says so on it (Anton, 2026-09-01) rather than falling
         // back to raw text — the same rule the four figures keep by printing a
@@ -422,8 +426,8 @@ export default class HappySquidPlugin extends Plugin {
    * text can hold: `data.json` keyed by note path would lose it the first time a
    * note was renamed, which is the same reason the completion tick matches by
    * words rather than by line number. So the marker is stamped into its dated
-   * form and is an ordinary dated marker from then on — live until its midnight,
-   * static forever after.
+   * form and is an ordinary dated marker from then on. It is live until its day
+   * ends at the reset time, and static forever after.
    *
    * NOT done from the decoration builder, for two reasons. Dispatching a doc
    * change from inside a render pass is how CodeMirror loops; and `{taskgoal}`
@@ -449,10 +453,13 @@ export default class HappySquidPlugin extends Plugin {
     // today's date. A bare marker means "the day this was written", so a file
     // last touched days ago is not making that claim about today — and a marker
     // left unstamped is not broken, it simply goes on drawing the live card.
+    // Today is the Happy Squid day, so a note written at 01:00 is stamped with
+    // the date before.
+    const { resetTime } = this.states;
+    const today = logicalDayKey(Date.now(), resetTime);
     const mtime = view?.file?.stat?.mtime;
-    if (mtime !== undefined && dayKey(mtime) !== dayKey(Date.now())) return;
+    if (mtime !== undefined && logicalDayKey(mtime, resetTime) !== today) return;
 
-    const today = dayKey(Date.now());
     const caret = editor.getCursor();
     const changes: { from: EditorPosition; to: EditorPosition; text: string }[] = [];
     for (let line = 0; line < editor.lineCount(); line++) {
@@ -523,16 +530,18 @@ export default class HappySquidPlugin extends Plugin {
     // which is what a re-press after a reword is for, and the account ends it
     // — the task running, or a verdict on the row this press makes.
     this.states.markPending("starting", title, sourceTaskId);
-    const result = await startTask(this.auth, { sourceTaskId, title, notePath, context, notes, subtasks });
+    const result = await this.intents.startTask({ sourceTaskId, title, notePath, context, notes, subtasks });
     if (!result.ok) {
       this.states.dropPending(title);
-      new Notice(result.reason === "signed-out" ? SIGNED_OUT : COULD_NOT_START);
+      new Notice(
+        result.reason === "pro-required" ? PRO_REQUIRED : result.reason === "signed-out" ? SIGNED_OUT : COULD_NOT_START,
+      );
       return;
     }
     new Notice(SENT);
     // The row this press made, so a verdict on it ends the face even when it
     // is word for word the verdict already drawn — see TaskStates.attachIntent.
-    const intentId = await latestStartIntentId(this.auth, sourceTaskId);
+    const intentId = await this.intents.latestStartIntentId(sourceTaskId);
     if (intentId) this.states.attachIntent(title, intentId);
     // The verdict lands seconds later on whichever device took it; the socket
     // reports it, and this refresh is the backstop for a socket that is down.
@@ -548,7 +557,7 @@ export default class HappySquidPlugin extends Plugin {
    */
   private async stop(title: string, taskId: string): Promise<void> {
     this.states.markPending("stopping", title, taskId);
-    const result = await completeTask(this.auth, taskId);
+    const result = await this.intents.completeTask(taskId);
     if (!result.ok) {
       this.states.dropPending(title);
       new Notice(result.reason === "signed-out" ? SIGNED_OUT : COULD_NOT_START);

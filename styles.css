@@ -15,14 +15,11 @@
   color: var(--interactive-accent);
 }
 
-/* All three refusals are STATES the user is being told about rather than actions
-   they chose, so they step off the accent. Still pressable — pressing re-sends,
-   which is the whole recovery after a reword, and the only thing to do about the
-   other two once the lock lapses or the week turns over. They share a colour and
-   deliberately not a label: the tone says "something stopped this", the word says
-   which thing, and the tooltip says what to do. */
+/* A refusal stays clickable so the user can try again after upgrading,
+   editing the task or waiting for a lock to end. */
 .hs-start-task.hs-refused,
 .hs-start-task.hs-blocked,
+.hs-start-task.hs-pro-required,
 .hs-start-task.hs-spent {
   color: var(--text-warning, var(--text-muted));
 }

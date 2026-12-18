@@ -20,6 +20,9 @@ import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "./config";
 
 type Store = Record<string, string>;
 
+/** Supabase Auth's code for "too soon for another email". */
+const RESEND_WAIT = "over_email_send_rate_limit";
+
 export interface SessionStore {
   load(): Promise<Store>;
   save(store: Store): Promise<void>;
@@ -65,13 +68,18 @@ export class Auth {
   }
 
   /** Sends the six-digit code. `shouldCreateUser` stays true so the plugin can
-   *  be somebody's first way in, exactly as the extension's own form is. */
-  async sendCode(email: string): Promise<{ error: string | null }> {
+   *  be somebody's first way in, exactly as the extension's own form is.
+   *
+   *  `wait` says the refusal only asks the user to wait before another email:
+   *  Supabase allows one a minute per account, counting a session handoff the
+   *  app made (2026-11-25), and `error` is then its own sentence saying how
+   *  long. Read from the error's code, never its words. */
+  async sendCode(email: string): Promise<{ error: string | null; wait: boolean }> {
     const { error } = await this.client.auth.signInWithOtp({
       email,
       options: { shouldCreateUser: true },
     });
-    return { error: error?.message ?? null };
+    return { error: error?.message ?? null, wait: error?.code === RESEND_WAIT };
   }
 
   async verifyCode(email: string, code: string): Promise<{ error: string | null }> {

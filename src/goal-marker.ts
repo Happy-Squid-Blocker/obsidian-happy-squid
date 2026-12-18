@@ -1,4 +1,5 @@
-import { addDays, dayKey, dayKeyStart } from "./vendor/day-key";
+import { dayKeyStart } from "./vendor/day-key";
+import { logicalDayKey } from "./vendor/logical-day";
 
 /**
  * The DAY markers — `{taskgoal}`, `{daysummary}`, `{tasktime}`, `{timesblocked}`,
@@ -19,7 +20,8 @@ import { addDays, dayKey, dayKeyStart } from "./vendor/day-key";
  *
  * So the day is DECLARED now, and the marker carries it:
  *
- *   {taskgoal}             the day it was written. Live until that midnight,
+ *   {taskgoal}             the day it was written. Live until that day ends at
+ *                          the reset time (4 AM unless the user changed it),
  *                          then static forever — which it can only be by being
  *                          written down, so the plugin stamps it into the note
  *                          as the dated form below (see stampBareMarkers).
@@ -48,10 +50,11 @@ import { addDays, dayKey, dayKeyStart } from "./vendor/day-key";
  * never CREATED twice, and each note made from it is. That is why the unwrap
  * hangs off file creation and off nothing else.
  *
- * Importless past `day-key.ts`, which imports nothing itself, so
- * `src/tests/obsidian/` can hold this and it runs in the repo's `npm run check`
- * rather than behind a second test runner. Same rule as task-line.ts and
- * note-context.ts next door.
+ * This file imports only `day-key.ts` and `logical-day.ts` from the extension.
+ * Those reach no further than `calendar.ts`, which imports nothing. So
+ * `src/tests/obsidian/` can hold this file, and it runs in the repo's
+ * `npm run check` rather than behind a second test runner. task-line.ts and
+ * note-context.ts next door follow the same rule.
  */
 
 /**
@@ -312,20 +315,17 @@ function build(y: number, month: number, day: number): string | null {
 
 // ── Which day the card is about ─────────────────────────────────────────────
 
-/** The date a marker is asking about at `now`, or null when it is asking about
- *  nothing readable. A bare marker is TODAY here — it has not been stamped yet,
- *  and the day it is written is the day it is first seen. */
-export function markerDate(marker: GoalMarker, now: number): string {
-  return marker.kind === "date" ? marker.date : dayKey(now);
+/** The date a marker is asking about at `now`. A bare marker is TODAY here,
+ *  because it has not been stamped yet and the day it is written is the day it
+ *  is first seen. Today is the Happy Squid day, so at 01:00 it is still the
+ *  date before. */
+export function markerDate(marker: GoalMarker, now: number, resetTime: string): string {
+  return marker.kind === "date" ? marker.date : logicalDayKey(now, resetTime);
 }
 
 /** Whether a marker's day is still running, which is what decides live figures
  *  against banked ones. `today` is live by definition, and a dated marker is
  *  live only on its own day. */
-export function markerIsLive(marker: GoalMarker, now: number): boolean {
-  return marker.kind !== "date" || marker.date === dayKey(now);
+export function markerIsLive(marker: GoalMarker, now: number, resetTime: string): boolean {
+  return marker.kind !== "date" || marker.date === logicalDayKey(now, resetTime);
 }
-
-/** The day before `date`, for callers walking a week backwards. Re-exported so
- *  nothing downstream needs its own copy of the calendar. */
-export { addDays, dayKey };

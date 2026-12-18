@@ -20,6 +20,12 @@ import type HappySquidPlugin from "./main";
  * (supabase/functions/todoist-extension/index.ts) — the same flow, asking the
  * same backend the same question, so nothing here is newly worded. Same rule
  * main.ts's three Notices are taken under.
+ *
+ * One refusal is not the email's fault: Supabase allows one code email a minute
+ * per account. For that one the Email row shows Supabase's own sentence ("…you
+ * can only request this after 16 seconds."), as the extension's sign-in form
+ * does (Anton, 2026-11-25). "That email didn't work" sent him to retype an
+ * address that was fine.
  */
 const BAD_EMAIL = "That email didn’t work. Try again.";
 const BAD_CODE = "That code didn’t match. Try again.";
@@ -65,6 +71,8 @@ export class HappySquidSettingTab extends PluginSettingTab {
    *  true honestly — a failed send never reaches the code row, and a failed
    *  verify says nothing about the email that got a code sent to it. */
   private failed: "email" | "code" | null = null;
+  /** What the Email row says while `failed` is "email". */
+  private emailRefusal = BAD_EMAIL;
 
   constructor(
     app: App,
@@ -189,7 +197,7 @@ export class HappySquidSettingTab extends PluginSettingTab {
     // Signed out. The same six-digit email code the extension and the apps use.
     setting
       .setName("Email")
-      .setDesc(this.failed === "email" ? BAD_EMAIL : "Sign in to use Happy Squid.")
+      .setDesc(this.failed === "email" ? this.emailRefusal : "Sign in to use Happy Squid.")
       .addText((t) =>
         t
           .setPlaceholder("you@example.com")
@@ -201,12 +209,13 @@ export class HappySquidSettingTab extends PluginSettingTab {
       .addButton((b) =>
         b.setButtonText(this.codeSent ? "Resend code" : "Send code").onClick(async () => {
           if (!this.email) return;
-          const { error } = await this.auth.sendCode(this.email);
+          const { error, wait } = await this.auth.sendCode(this.email);
           if (error) {
             console.warn("[happy-squid] could not send code", error);
             // Re-rendered rather than returned from: the refusal IS the state
             // change, and without one the button reads as having done nothing.
             this.failed = "email";
+            this.emailRefusal = wait ? error : BAD_EMAIL;
             this.rerender();
             return;
           }

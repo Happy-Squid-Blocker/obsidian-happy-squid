@@ -1,6 +1,13 @@
 import type { Auth } from "./auth";
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "./config";
-import { readSnapshotSummary, readSnapshotTasks, type GoalSnapshot, type GoalValue, type SnapshotGoal } from "./goal";
+import {
+  DEFAULT_RESET_TIME,
+  readSnapshotSummary,
+  readSnapshotTasks,
+  type GoalSnapshot,
+  type GoalValue,
+  type SnapshotGoal,
+} from "./goal";
 import { type HttpRequest, isSuccessfulResponse } from "./request";
 import { notePathOf, taskIdFor } from "./task-line";
 import { dayKeyStart } from "./vendor/day-key";
@@ -33,8 +40,8 @@ export type TaskState =
   | { kind: "refused"; detail: string }
   /** A locked task holds the slot. Rewriting this line changes nothing. */
   | { kind: "blocked"; detail: string }
-  /** The free tier’s weekly allowance is spent. Rewriting changes nothing here
-   *  either, and it is not a judgement about the task — see LABEL_SPENT. */
+  | { kind: "pro_required"; detail: string }
+  /** Older devices can still have a weekly refusal on file. */
   | { kind: "spent"; detail: string }
   /** "start task" was pressed and the account has not answered yet — the
    *  plugin's own promise, drawn before the request is sent. See markPending. */
@@ -46,7 +53,7 @@ export type TaskState =
  *  reason rather than a refusal and a catch-all, because a marker is the only
  *  place they are ever told apart and each asks the user for something different
  *  — see the labels in task-line.ts. */
-type Refusal = "refused" | "blocked" | "spent";
+type Refusal = "refused" | "blocked" | "pro_required" | "spent";
 
 const IDLE: TaskState = { kind: "idle" };
 
@@ -150,6 +157,14 @@ export class TaskStates {
    * absorbGoalDays, and goal.ts for why the two layers are not the same thing.
    */
   goalDays: GoalSnapshot[] = [];
+
+  /**
+   * The account's `usageResetTime`, as "HH:MM". A Happy Squid day starts at this
+   * time, so it decides which date every moment belongs to: which note is
+   * today's, where a running task's work is split, and when the goal's period
+   * turns over. When the account holds no readable value, the default applies.
+   */
+  resetTime = DEFAULT_RESET_TIME;
 
   /**
    * Whether the account answered at all.
@@ -268,7 +283,7 @@ export class TaskStates {
       this.rewrite = null;
       // Nothing will ever answer a press signed out, so none is kept.
       const dropped = this.dropAllPending();
-      if (!this.apply(null, null, new Map(), null, null) && dropped) this.redraw();
+      if (!this.apply(null, null, new Map(), null, null, this.resetTime) && dropped) this.redraw();
       return;
     }
     const headers = {
@@ -285,10 +300,11 @@ export class TaskStates {
           headers,
           throw: false,
         }),
-        // The goal and the day records are synced records like the task, so the
-        // goal a note draws is the account's own (one record per day).
+        // The goal, the day records and the reset time are synced records like
+        // the task, so the goal a note draws is the account's own (one record per
+        // day). The reset time decides which day a moment belongs to.
         this.request({
-          url: `${SUPABASE_URL}/rest/v1/sync_records?select=collection,value&collection=in.(taskGoal,taskDays)&value=not.is.null`,
+          url: `${SUPABASE_URL}/rest/v1/sync_records?select=collection,value&collection=in.(taskGoal,taskDays,usageResetTime)&value=not.is.null`,
           headers,
           throw: false,
         }),
@@ -311,6 +327,7 @@ export class TaskStates {
       // holds a single period and wipes it at every rollover, so a day the vault
       // was shut for exists only in this list.
       this.goalDays = readGoalDays(recordValues(goalRows, "taskDays"));
+      const resetTime = readResetTime(recordValues(goalRows, "usageResetTime")[0]);
       this.signedIn = true;
 
       const live = await this.liveTask(taskRes.json as TaskSlotRow[], headers);
@@ -340,7 +357,7 @@ export class TaskStates {
       // compared: a verdict word-for-word the same as the one already drawn
       // moves nothing in `apply`, and the press still has to end.
       const settled = this.settlePending(title, taskId, rows);
-      if (!this.apply(title, taskId, refused, goal, work) && settled) this.redraw();
+      if (!this.apply(title, taskId, refused, goal, work, resetTime) && settled) this.redraw();
     } catch (e) {
       console.warn("[happy-squid] state refresh failed", e);
     }
@@ -443,6 +460,7 @@ export class TaskStates {
     refused: Map<string, { result: Refusal; detail: string }>,
     goal: GoalValue | null,
     work: WorkTask | null,
+    resetTime: string,
   ): boolean {
     const minute = workMinute(work, Date.now());
     const same =
@@ -459,6 +477,9 @@ export class TaskStates {
       // on the cards while nothing in the account moves, so a figure drawn once
       // would stand still for the whole task.
       minute === this.drawnWorkMinute &&
+      // The reset time too, because it moves every card to another day when the
+      // user changes it in Happy Squid.
+      resetTime === this.resetTime &&
       refused.size === this.refused.size &&
       [...refused].every(([k, v]) => {
         const seen = this.refused.get(k);
@@ -471,6 +492,7 @@ export class TaskStates {
     this.goal = goal;
     this.work = work;
     this.drawnWorkMinute = minute;
+    this.resetTime = resetTime;
     this.redraw();
     return true;
   }
@@ -530,6 +552,12 @@ function readGoal(value: unknown): GoalValue | null {
   const streak = num("streak");
   if (minutes === null || loggedMs === null || periodStart === null || streak === null) return null;
   return { period, minutes, loggedMs, periodStart, streak, goalMet: g["goalMet"] === true };
+}
+
+/** The reset time off its synced record, or the default when the row is absent
+ *  or does not hold a whole "HH:MM" time. */
+function readResetTime(value: unknown): string {
+  return typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? value : DEFAULT_RESET_TIME;
 }
 
 /** Two goals as the card would tell them apart. `goalMet` is in it because it

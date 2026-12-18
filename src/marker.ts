@@ -11,6 +11,7 @@ import { MarkdownRenderChild, type MarkdownPostProcessorContext } from "obsidian
 import {
   LABEL,
   LABEL_BLOCKED,
+  LABEL_PRO_REQUIRED,
   LABEL_REFUSED,
   LABEL_RUNNING,
   LABEL_SPENT,
@@ -104,12 +105,6 @@ function applyFace(span: HTMLElement, face: Face): void {
  * sentence is the only part worth reading twice, and it is always the reducer's
  * or the model's own words rather than copy written for a marker.
  *
- * `refused`, `blocked` and `spent` look alike and are three different answers:
- * rewriting the line answers the first, and does nothing at all about a lock or
- * about an allowance that is used up. So none of them may share a label — which
- * `spent` did until 2026-08-29, telling a user out of free tasks that their task
- * had been judged unproductive.
- *
  * `starting` and `stopping` are the two faces BETWEEN the others: a press the
  * account has not answered yet, drawn from the press itself rather than from
  * anything read back — see TaskStates.markPending.
@@ -121,6 +116,8 @@ export function faceFor(states: TaskStates, title: string): Face {
   if (state.kind === "running") return { label: LABEL_RUNNING, tone: "running", tooltip: "", pending: false };
   if (state.kind === "refused") return { label: LABEL_REFUSED, tone: "refused", tooltip: state.detail, pending: false };
   if (state.kind === "blocked") return { label: LABEL_BLOCKED, tone: "blocked", tooltip: state.detail, pending: false };
+  if (state.kind === "pro_required")
+    return { label: LABEL_PRO_REQUIRED, tone: "pro-required", tooltip: state.detail, pending: false };
   if (state.kind === "spent") return { label: LABEL_SPENT, tone: "spent", tooltip: state.detail, pending: false };
   return { label: LABEL, tone: "idle", tooltip: "", pending: false };
 }

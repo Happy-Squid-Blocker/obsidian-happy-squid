@@ -1,6 +1,6 @@
 # Happy Squid for Obsidian
 
-Start tasks from your notes and bring Happy Squid's task goals, daily summaries
+Start tasks from your notes and bring Happy Squid's task goals, daily summaries,
 and focus figures into your journal.
 
 ## Start a task from a checkbox
@@ -15,7 +15,9 @@ button:
 
 Press it to start the task in Happy Squid; the button then becomes **stop task**.
 Keep a Happy Squid app or browser extension running to handle the request.
-Starting a task replaces the current one unless it is locked.
+When the paid tier is on, starting tasks from Obsidian requires [Happy Squid Pro](https://happy-squid.com/pricing).
+Starting a task replaces the current one unless it is locked. A refused start
+on Free leaves your current task and your weekly allowance intact.
 
 Ticking the checkbox in Obsidian finishes the running task. Completing it in
 Happy Squid ticks the checkbox in your note too. For plain list items,
@@ -35,7 +37,7 @@ understand the work.
 
 While a request is pending, the button shows **starting…** or **stopping…**.
 It can also show **task deemed unproductive** (hover for the reason and edit the
-task to try again), **current task locked**, or **out of tasks this week**.
+task to try again), **current task locked**, or **Happy Squid Pro required**.
 
 For keyboard access, assign a hotkey to **Happy Squid: Start or stop task at
 caret**. Obsidian's **Toggle checkbox status** and **Toggle strikethrough**
@@ -43,23 +45,26 @@ commands also complete a running task.
 
 ## Put the day in your notes
 
-### Task Goal
+A day in Happy Squid runs from 4 AM to 4 AM. Work after midnight counts toward
+the day before.
+
+### Task goal
 
 ```md
 {taskgoal:today}
 ```
 
-Shows your Task Goal's progress. Open the card to see the tasks that contributed
+Shows your task goal's progress. Open the card to see the tasks that contributed
 to it, and hover over or tap the flame to see your streak. A day without a goal
 reads **Task goals are disabled**.
 
-### Daily Summary
+### Daily summary
 
 ```md
 {daysummary:today}
 ```
 
-Shows the day's task time, Free Time spent and times blocked. Once the day has
+Shows the day's task time, free time spent, and times blocked. Once the day has
 ended, Happy Squid writes a summary the next morning; open the card to read it.
 
 Under **Settings → Happy Squid → Daily Summary**, you can hide or show each
@@ -73,22 +78,22 @@ These markers produce plain text and take whatever formatting you wrap them in:
 | Marker                  | What it shows                                     | Example   |
 | ----------------------- | ------------------------------------------------- | --------- |
 | `{tasktime:today}`      | Time spent on tasks that day                      | `1h 13m`  |
-| `{freetime:today}`      | Free Time spent that day                          | `25m`     |
+| `{freetime:today}`      | Free time spent that day                          | `25m`     |
 | `{timesblocked:today}`  | How often Happy Squid decided to block you        | `8`       |
 | `{morningbutton:today}` | When you pressed the morning lock's Unlock button | `6:42 AM` |
 
-Task time is added when a task ends; Free Time is added when you stop using it.
+Task time is added when a task ends; free time is added when you stop using it.
 Blocks count Happy Squid's decisions to block a page, including announced blocks
 with a grace period. Visiting or reloading the blocked page does not add a block.
 If you did not press Unlock that morning, `{morningbutton}` reads
 `no button unlock`.
 
-Build your own sentences, tables and callouts:
+Build your own sentences, tables, and callouts:
 
 ```md
 **Focus today: {tasktime:today}**
 
-| Day | Task time             | Free Time             | Blocks                    |
+| Day | Task time             | Free time             | Blocks                    |
 | --- | --------------------- | --------------------- | ------------------------- |
 | Mon | {tasktime:2026-09-07} | {freetime:2026-09-07} | {timesblocked:2026-09-07} |
 | Tue | {tasktime:2026-09-08} | {freetime:2026-09-08} | {timesblocked:2026-09-08} |
@@ -97,7 +102,7 @@ Build your own sentences, tables and callouts:
 > Unlocked at {morningbutton:today}.
 ```
 
-The figures and Daily Summary work without a Task Goal. If a day's data is
+The figures and the daily summary work without a task goal. If a day's data is
 unavailable, its markers stay as text. The plugin archives the days it receives
 for about a year, so older notes can keep their figures and summaries.
 
@@ -112,12 +117,12 @@ All six day markers accept the same four forms:
 | `{taskgoal:2026-09-01}` | A specific day.                                                             |
 | `{taskgoal:template}`   | Today in the template; the new note's creation day in notes made from it.   |
 
-Replace `taskgoal` with `daysummary`, `tasktime`, `freetime`, `timesblocked`
+Replace `taskgoal` with `daysummary`, `tasktime`, `freetime`, `timesblocked`,
 or `morningbutton` to use any of these forms.
 
-Dates can be written as `2026-09-01`, `01.09.2026`, `1/9/26` or
+Dates can be written as `2026-09-01`, `01.09.2026`, `1/9/26`, or
 `Sep 1, 2026`. Numeric dates put the month in the middle: `05/06/2026` means
-5 June.
+June 5.
 
 Use `:template` when setting up a daily-note template:
 
@@ -126,12 +131,12 @@ Use `:template` when setting up a daily-note template:
 {daysummary:template}
 
 Task time: {tasktime:template}
-Free Time: {freetime:template}
+Free time: {freetime:template}
 Times blocked: {timesblocked:template}
 Morning unlock: {morningbutton:template}
 ```
 
-In a note created on 1 September 2026, `{daysummary:template}` becomes
+In a note created on September 1, 2026, `{daysummary:template}` becomes
 `{daysummary:2026-09-01}`. The template itself keeps showing today.
 
 Inserting a template into an existing note leaves `:template` unchanged.
@@ -141,12 +146,13 @@ plugin supply the date:
 - Core Templates: `{taskgoal:{{date:YYYY-MM-DD}}}`
 - Templater: `{taskgoal:<% tp.date.now("YYYY-MM-DD") %>}`
 
-## Account, network and payment
+## Account, network, and payment
 
 Requires an account; sign in under **Settings → Happy Squid**.
-One task/week is free; unlimited tasks need [Pro](https://happy-squid.com).
+The journal cards and figures are free. The weekly free task can be started
+in Happy Squid or Raycast. Starting tasks from Obsidian is a Pro feature.
 [Our Supabase backend](https://dtptcpfaeqstzzdumfeb.supabase.co) syncs account data and
-receives task text, note context and subtasks. No analytics.
+receives task text, note context, and subtasks. No analytics.
 [Privacy](https://happy-squid.com/privacy).
 
 For feature documentation, visit
@@ -154,4 +160,4 @@ For feature documentation, visit
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Copyright (c) 2026 Happy Squid.
+MIT — see [LICENSE](LICENSE). Copyright (c) 2026 Brünnel/Maar/Zinn GbR.

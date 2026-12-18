@@ -6,7 +6,7 @@ import {
   type GoalSnapshots,
   type SnapshotGoal,
 } from "./goal";
-import { dayKey, dayKeyStart } from "./vendor/day-key";
+import { calendarDayKey, dayKeyStart } from "./vendor/day-key";
 
 /**
  * The plugin's own `data.json`, with one writer.
@@ -235,7 +235,7 @@ function dateOf(key: string, row: Record<string, unknown>): string | null {
   if (typeof row["date"] === "string" && dayKeyStart(row["date"]) !== null) return row["date"];
   if (!key.startsWith("day:")) return null;
   const anchor = Number(key.slice("day:".length));
-  return Number.isFinite(anchor) ? dayKey(anchor) : null;
+  return Number.isFinite(anchor) ? calendarDayKey(anchor) : null;
 }
 
 /** Applied ids are kept bounded: the marker only ever asks about tasks a note

@@ -1,6 +1,7 @@
 import { formatDuration, formatHoursMinutes } from "./vendor/format";
 import { parseTimeToHour12 } from "./vendor/hour12";
-import { dayKey, dayKeyStart } from "./vendor/day-key";
+import { clockKey } from "./vendor/day-key";
+import { atLogicalClock, logicalDayKey, logicalDayStart, logicalWeekStart } from "./vendor/logical-day";
 import type { RunningWork } from "./task-work";
 
 /**
@@ -50,42 +51,40 @@ export interface GoalValue {
 
 const MS_PER_MINUTE = 60_000;
 
+/** The reset time of an account whose user never changed it. This is the
+ *  extension's `DEFAULT_USAGE_RESET_TIME`, which the plugin cannot import
+ *  because its file imports more of the extension. */
+export const DEFAULT_RESET_TIME = "04:00";
+
 /**
- * A Task Goal period turns over at MIDNIGHT, and mirroring that here is not a
- * detail — it is what makes "the day of the note" and "the day of the goal" the
- * same day. Everything else the extension measures per day hangs off
- * `usageResetTime` (4 AM), because those are about a browsing EVENING, which
- * midnight cuts in half. A goal is about a DAY's work. See src/update/task-goal.ts,
- * which takes no reset time at all for the same reason.
+ * The start of the Task Goal period that contains `ts`.
+ *
+ * A daily period is one Happy Squid day. It runs from the account's reset time
+ * to the same time the next morning, so 01:00 on Tuesday still belongs to
+ * Monday. A weekly period starts on Monday at the reset time. This is the
+ * reducer's `taskGoalPeriodStart` (src/update/task-goal.ts), and the parity test
+ * holds the two equal.
  */
-function dayStart(ts: number): number {
-  const d = new Date(ts);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
+export function goalPeriodStart(period: GoalPeriod, ts: number, resetTime: string): number {
+  return period === "week" ? logicalWeekStart(ts, resetTime, "monday") : logicalDayStart(ts, resetTime);
 }
 
-/** The most recent Sunday at midnight at or before `ts` — the extension's
- *  `logicalWeekStart` at the goal's own boundary. */
-function weekStart(ts: number): number {
-  const d = new Date(dayStart(ts));
-  d.setDate(d.getDate() - d.getDay()); // getDay() is 0 on Sunday.
-  return d.getTime();
-}
+/** Half a day. A stored anchor moved forward by this much lands inside the
+ *  period that anchor named. */
+const HALF_DAY_MS = 12 * 60 * MS_PER_MINUTE;
 
-/** The start of the period of `period` that contains `ts`. */
-export function goalPeriodStart(period: GoalPeriod, ts: number): number {
-  return period === "week" ? weekStart(ts) : dayStart(ts);
-}
-
-/** The instant the period containing `ts` gives way to the next one. Used to ask
- *  whether a snapshot covers a note's day, so it has to step by the CALENDAR —
- *  a daylight-saving week is not 168 hours. */
-export function goalPeriodEnd(period: GoalPeriod, ts: number): number {
-  const start = goalPeriodStart(period, ts);
-  const d = new Date(start);
-  if (period === "week") d.setDate(d.getDate() + 7);
-  else d.setDate(d.getDate() + 1);
-  return d.getTime();
+/**
+ * The start of the period the stored goal belongs to. This is the reducer's
+ * `storedPeriodStart`.
+ *
+ * Until 2026-12-10 a goal period started at midnight, so an older goal is
+ * anchored there. That midnight named the date that follows it. So a midnight
+ * anchor is read at noon of its own date, which lies inside that date's Happy
+ * Squid day.
+ */
+function storedPeriodStart(goal: GoalValue, resetTime: string): number {
+  const legacyMidnight = clockKey(goal.periodStart) === "00:00";
+  return goalPeriodStart(goal.period, goal.periodStart + (legacyMidnight ? HALF_DAY_MS : 0), resetTime);
 }
 
 /**
@@ -99,23 +98,20 @@ export function goalPeriodEnd(period: GoalPeriod, ts: number): number {
  * as today's. Pure and idempotent, and it never writes anything back — the
  * account's copy is the extension's to roll.
  */
-export function rollGoal(goal: GoalValue, now: number): GoalValue {
-  const currentStart = goalPeriodStart(goal.period, now);
-  if (currentStart <= goal.periodStart) return goal;
+export function rollGoal(goal: GoalValue, now: number, resetTime: string): GoalValue {
+  const currentStart = goalPeriodStart(goal.period, now, resetTime);
+  const storedStart = storedPeriodStart(goal, resetTime);
+  if (currentStart <= storedStart) {
+    return storedStart === goal.periodStart ? goal : { ...goal, periodStart: storedStart };
+  }
   // One millisecond before the current period starts falls inside the previous
   // one. Stepped by the calendar rather than by subtracting a fixed length, so a
   // daylight-saving shift cannot throw the comparison off.
-  const previousStart = goalPeriodStart(goal.period, currentStart - 1);
-  const storedStart = goalPeriodStart(goal.period, goal.periodStart);
+  const previousStart = goalPeriodStart(goal.period, currentStart - 1, resetTime);
   const streak = goal.goalMet && storedStart === previousStart ? goal.streak : 0;
-  const rolled: GoalValue = { ...goal, loggedMs: 0, goalMet: false, periodStart: currentStart, streak };
   // A target of zero is met by the fresh period on the spot, with no completed
-  // task behind it — the reducer's `settleGoalMet`, which is why a goal of
-  // 0h 0m keeps a streak running. Zero is a real target, never an absent one.
-  if (rolled.loggedMs >= rolled.minutes * MS_PER_MINUTE) {
-    return { ...rolled, goalMet: true, streak: rolled.streak + 1 };
-  }
-  return rolled;
+  // task behind it. That is why a goal of 0h 0m keeps a streak running.
+  return settleGoal({ ...goal, loggedMs: 0, goalMet: false, periodStart: currentStart, streak });
 }
 
 /** A period whose logged time has reached its target is met, once, and the
@@ -246,7 +242,7 @@ export interface GoalSnapshot {
   /**
    * The ended tasks worked on this day, oldest first — the rows the card lists
    * when it is expanded. The account's `TaskDay.tasks`, so a task that ran past
-   * midnight is a row on each day, carrying that day's part of the work.
+   * the reset time is a row on each day, carrying that day's part of the work.
    *
    * The one field here that is a LIST rather than a figure, and the only one no
    * marker of its own prints: it is what the `{taskgoal}` card's chevron opens.
@@ -402,10 +398,10 @@ export function pruneSnapshots(snapshots: GoalSnapshots): GoalSnapshots {
  * in this product.
  *
  * The live row is rolled first, exactly as Home and Settings roll it before they
- * render, so a vault left open past midnight does not print yesterday's total
- * under today's date.
+ * render. So a vault left open past the reset time does not print yesterday's
+ * total under today's date.
  *
- * The RUNNING task's work is counted in, split at midnight, as `liveTaskGoal`
+ * The RUNNING task's work is counted in, split at the reset time, as `liveTaskGoal`
  * counts it on Home: each day takes the part worked on it, and a day's period
  * the parts worked from the period's start to that day. That is the figure the
  * account will hold once the task ends, so a task started yesterday morning
@@ -417,13 +413,14 @@ export function goalForDay(params: {
   snapshots: GoalSnapshots;
   date: string;
   now: number;
+  resetTime: string;
   running?: RunningWork | null;
 }): GoalValue | null {
-  const { live, snapshots, date, now, running } = params;
-  if (date === dayKey(now)) {
+  const { live, snapshots, date, now, resetTime, running } = params;
+  if (date === logicalDayKey(now, resetTime)) {
     if (!live) return null;
-    const rolled = rollGoal(live, now);
-    const worked = runningMsIn(running, snapshots, dayKey(rolled.periodStart), date);
+    const rolled = rollGoal(live, now, resetTime);
+    const worked = runningMsIn(running, snapshots, logicalDayKey(rolled.periodStart, resetTime), date);
     return settleGoal({ ...rolled, loggedMs: rolled.loggedMs + worked });
   }
   const banked = snapshots[date]?.goal;
@@ -431,8 +428,8 @@ export function goalForDay(params: {
   // The period the day belonged to, which the card never prints and `goalText`
   // never reads. Recomputed rather than stored: a banked day is never rolled,
   // so nothing downstream can be misled by it.
-  const periodStart = goalPeriodStart(banked.period, dayKeyStart(date) ?? now);
-  const worked = runningMsIn(running, snapshots, dayKey(periodStart), date);
+  const periodStart = goalPeriodStart(banked.period, atLogicalClock(date, resetTime, resetTime) ?? now, resetTime);
+  const worked = runningMsIn(running, snapshots, logicalDayKey(periodStart, resetTime), date);
   const met = banked.periodLoggedMs >= banked.minutes * MS_PER_MINUTE;
   return settleGoal({
     period: banked.period,
@@ -472,6 +469,7 @@ export function taskTimeForDay(params: {
   snapshots: GoalSnapshots;
   date: string;
   now: number;
+  resetTime: string;
   signedIn: boolean;
   running?: RunningWork | null;
 }): number | null {
@@ -499,11 +497,12 @@ export function dayIsRecorded(params: {
   snapshots: GoalSnapshots;
   date: string;
   now: number;
+  resetTime: string;
   signedIn: boolean;
 }): boolean {
-  const { snapshots, date, now, signedIn } = params;
+  const { snapshots, date, now, resetTime, signedIn } = params;
   if (snapshots[date]) return true;
-  return signedIn && date === dayKey(now);
+  return signedIn && date === logicalDayKey(now, resetTime);
 }
 
 /** The day's task work as the product spells it everywhere else — "1h 13m",
@@ -530,6 +529,7 @@ export function timesBlockedForDay(params: {
   snapshots: GoalSnapshots;
   date: string;
   now: number;
+  resetTime: string;
   signedIn: boolean;
 }): number | null {
   return countedForDay(params, (row) => row.timesBlocked);
@@ -549,6 +549,7 @@ export function freeTimeForDay(params: {
   snapshots: GoalSnapshots;
   date: string;
   now: number;
+  resetTime: string;
   signedIn: boolean;
 }): number | null {
   return countedForDay(params, (row) => row.freeTimeMs);
@@ -571,14 +572,14 @@ export function freeTimeForDay(params: {
  * is what keeps that honest, since signed out there is nothing being watched.
  */
 function countedForDay(
-  params: { snapshots: GoalSnapshots; date: string; now: number; signedIn: boolean },
+  params: { snapshots: GoalSnapshots; date: string; now: number; resetTime: string; signedIn: boolean },
   field: (row: GoalSnapshot) => number | undefined,
 ): number | null {
-  const { snapshots, date, now, signedIn } = params;
+  const { snapshots, date, now, resetTime, signedIn } = params;
   const recorded = snapshots[date];
   if (recorded) return field(recorded) ?? 0;
   if (!signedIn) return null;
-  return date === dayKey(now) ? 0 : null;
+  return date === logicalDayKey(now, resetTime) ? 0 : null;
 }
 
 /**
@@ -747,13 +748,14 @@ export function morningUnlockForDay(params: {
   snapshots: GoalSnapshots;
   date: string;
   now: number;
+  resetTime: string;
   signedIn: boolean;
 }): MorningUnlock | null {
-  const { snapshots, date, now, signedIn } = params;
+  const { snapshots, date, now, resetTime, signedIn } = params;
   const recorded = snapshots[date];
   if (recorded) return { at: recorded.morningUnlockTime ?? null };
   if (!signedIn) return null;
-  return date === dayKey(now) ? { at: null } : null;
+  return date === logicalDayKey(now, resetTime) ? { at: null } : null;
 }
 
 /** A morning nobody pressed Unlock on. Anton's words (2026-08-30), and the one
@@ -912,6 +914,7 @@ export function daySummaryForDay(params: {
   snapshots: GoalSnapshots;
   date: string;
   now: number;
+  resetTime: string;
   signedIn: boolean;
   visible: DaySummaryVisibility;
   running?: RunningWork | null;

@@ -1,4 +1,4 @@
-import { dayKey } from "./vendor/day-key";
+import { logicalDayKey, nextLogicalDayStart } from "./vendor/logical-day";
 
 /**
  * How much the RUNNING task has worked, and on which days, worked out the way
@@ -51,9 +51,12 @@ export interface RunningWork {
 }
 
 /** The task's work at `now`, by day, or null with no task. */
-export function runningWork(task: WorkTask | null, now: number): RunningWork | null {
+export function runningWork(task: WorkTask | null, now: number, resetTime: string): RunningWork | null {
   if (!task) return null;
-  return { taskId: task.id, shares: taskDayShares(taskWorkSpans(task, now), taskWorkedMs(task, now), now) };
+  return {
+    taskId: task.id,
+    shares: taskDayShares(taskWorkSpans(task, now), taskWorkedMs(task, now), now, resetTime),
+  };
 }
 
 function taskRemainingMs(task: WorkTask, now: number): number {
@@ -80,24 +83,23 @@ export function taskWorkSpans(task: WorkTask, now: number): WorkSpan[] {
   return spans.filter((span) => span.end > span.start);
 }
 
-function nextMidnight(ts: number): number {
-  const d = new Date(ts);
-  d.setHours(0, 0, 0, 0);
-  d.setDate(d.getDate() + 1);
-  return d.getTime();
-}
-
-/** `workedMs` split at midnight along the stretches the task ran, each day
- *  taking its proportion and the last day what rounding leaves. */
-export function taskDayShares(spans: readonly WorkSpan[], workedMs: number, endedAt: number): DayShare[] {
+/** `workedMs` split at the reset time along the stretches the task ran. Each
+ *  Happy Squid day takes its proportion, and the last day takes what rounding
+ *  leaves. */
+export function taskDayShares(
+  spans: readonly WorkSpan[],
+  workedMs: number,
+  endedAt: number,
+  resetTime: string,
+): DayShare[] {
   const worked = Math.max(0, workedMs);
   const parts: DayShare[] = [];
   for (const span of [...spans].sort((a, b) => a.start - b.start)) {
     let cursor = span.start;
     while (cursor < span.end) {
-      const until = Math.min(span.end, nextMidnight(cursor));
+      const until = Math.min(span.end, nextLogicalDayStart(cursor, resetTime));
       if (until <= cursor) break;
-      const date = dayKey(cursor);
+      const date = logicalDayKey(cursor, resetTime);
       const part = parts.find((p) => p.date === date);
       if (part) part.ms += until - cursor;
       else parts.push({ date, ms: until - cursor, from: cursor });
@@ -105,7 +107,7 @@ export function taskDayShares(spans: readonly WorkSpan[], workedMs: number, ende
     }
   }
   const total = parts.reduce((sum, part) => sum + part.ms, 0);
-  if (worked === 0 || total === 0) return [{ date: dayKey(endedAt), ms: worked, from: endedAt }];
+  if (worked === 0 || total === 0) return [{ date: logicalDayKey(endedAt, resetTime), ms: worked, from: endedAt }];
   let left = worked;
   return parts
     .map((part, i) => {

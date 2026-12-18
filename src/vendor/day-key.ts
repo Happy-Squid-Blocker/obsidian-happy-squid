@@ -2,12 +2,15 @@
  * A calendar DATE as a string — "2026-08-29" — the local midnight it names, and
  * a TIME OF DAY as the clock on the wall showed it — "06:42".
  *
+ * A calendar date starts at midnight, and a Happy Squid day does not: it starts
+ * at the usage reset time, 04:00 by default. To ask which day a moment belongs
+ * to, use `logicalDayKey` in ./logical-day.ts. `calendarDayKey` here answers
+ * only "what date did the wall calendar show", which is rarely the question.
+ *
  * This exists because a day used as a KEY must not be a timestamp. Everywhere
  * else in the Model a day is an instant (`logicalDayStart` and friends), which is
  * right for arithmetic and wrong for identity: the same Tuesday is a different
- * number on a laptop in Berlin and a phone in New York, and a value written
- * before the Task Goal boundary moved from `usageResetTime` to midnight is a
- * 4 AM instant sitting in the middle of the day it belongs to. Two writers
+ * number on a laptop in Berlin and a phone in New York. Two writers
  * meaning the same day and disagreeing about the number is a lookup that misses
  * with no symptom at all — see the Task Goal day store, whose whole job is to be
  * read back by date.
@@ -17,8 +20,7 @@
  * can tell at a glance which day a row is about.
  *
  * Local, deliberately, and never UTC. The day a user means by "Tuesday" is the
- * one their own clock showed, which is the same reason the goal's own boundary
- * is local midnight rather than an offset from epoch.
+ * one their own clock showed.
  *
  * Importless, and it must stay that way: the Obsidian plugin reads these
  * functions, and its rule is that everything it reaches across for drags no type
@@ -26,7 +28,7 @@
  */
 
 /** The calendar date containing `ts`, as `YYYY-MM-DD` in local time. */
-export function dayKey(ts: number, d = new Date(ts)): string {
+export function calendarDayKey(ts: number, d = new Date(ts)): string {
   const month = `${d.getMonth() + 1}`.padStart(2, "0");
   const day = `${d.getDate()}`.padStart(2, "0");
   return `${d.getFullYear()}-${month}-${day}`;
@@ -56,7 +58,7 @@ export function clockKey(ts: number, d = new Date(ts)): string {
  * Local midnight of the date `key` names, or null when it is not a date.
  *
  * Real dates only: `2026-02-30` is arithmetic, not a day, and a `Date` built
- * from it rolls silently into March. The round-trip through {@link dayKey} is
+ * from it rolls silently into March. The round-trip through {@link calendarDayKey} is
  * what catches that, and it catches every other rollover with it.
  */
 export function dayKeyStart(key: string): number | null {
@@ -64,7 +66,7 @@ export function dayKeyStart(key: string): number | null {
   if (!m) return null;
   const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   d.setHours(0, 0, 0, 0);
-  return dayKey(d.getTime()) === key ? d.getTime() : null;
+  return calendarDayKey(d.getTime()) === key ? d.getTime() : null;
 }
 
 /** The date `days` after `key`, or null when `key` is not a date. Stepped by the
@@ -75,7 +77,7 @@ export function addDays(key: string, days: number): string | null {
   if (start === null) return null;
   const d = new Date(start);
   d.setDate(d.getDate() + days);
-  return dayKey(d.getTime());
+  return calendarDayKey(d.getTime());
 }
 
 /**
@@ -83,7 +85,7 @@ export function addDays(key: string, days: number): string | null {
  * or undefined where the runtime cannot say.
  *
  * The third local-clock fact in this file, and the only one that is not a value
- * we store in the Model. It exists for the SERVER: `dayKey` and
+ * we store in the Model. It exists for the SERVER: `calendarDayKey` and
  * `logicalDayStart` above are pure local-clock functions, so an account's
  * "4 AM" is a question only something on the user's own clock can answer, and
  * the backend holds epoch milliseconds and the string "04:00". The sync push
